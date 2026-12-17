@@ -9,6 +9,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { RouteAccentLock } from "@/components/AccentProvider";
+import { RouteStageTheme } from "@/components/RouteStageTheme";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
 import { ArchitectureDiagram } from "@/components/ArchitectureDiagram";
@@ -27,8 +28,9 @@ export function CaseStudyView({
   extraSection?: React.ReactNode;
 }) {
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-screen flex-col bg-bg text-ink stage-morph">
       <RouteAccentLock accent={project.accentKey} />
+      <RouteStageTheme theme={project.theme} />
       <Navbar />
 
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-6 pb-12 sm:px-6 sm:pt-10 space-y-10">
@@ -277,7 +279,7 @@ export function CaseStudyView({
         )}
       </main>
 
-      <Footer />
+      <Footer topBgClass="bg-bg" />
     </div>
   );
 }

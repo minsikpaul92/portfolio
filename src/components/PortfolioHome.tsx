@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import gsap from "gsap";
@@ -19,8 +19,9 @@ import {
   PROJECT_CATEGORIES,
   ProjectCategory,
 } from "@/data/lenses";
-import { ALL_PROJECTS } from "@/data/projects";
+import { ALL_PROJECTS, ALL_PROJECTS_MAP } from "@/data/projects";
 import { PROFILE } from "@/data/profile";
+import { applyStageTheme } from "@/lib/stageTheme";
 
 gsap.registerPlugin(useGSAP, ScrollTrigger);
 
@@ -56,6 +57,8 @@ export function PortfolioHome() {
   const [activeCategory, setActiveCategory] = useState<ProjectCategory>("all");
   const [activeLens, setActiveLens] = useState<CapabilityLens>("all");
   const [hoveredSlug, setHoveredSlug] = useState<string | null>(null);
+  const [washColor, setWashColor] = useState<string>("#F8F0DC");
+  const [activeChapterSlug, setActiveChapterSlug] = useState<string | null>(null);
   const { clearPreview } = useAccent();
 
   const pageRef = useRef<HTMLDivElement | null>(null);
@@ -65,6 +68,7 @@ export function PortfolioHome() {
   const secondTextRef = useRef<HTMLSpanElement | null>(null);
   const statementRef = useRef<HTMLElement | null>(null);
   const gridContainerRef = useRef<HTMLDivElement | null>(null);
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
   const cursorOrbRef = useRef<HTMLDivElement | null>(null);
 
   const xCursorRef = useRef<((v: number) => void) | null>(null);
@@ -118,7 +122,60 @@ export function PortfolioHome() {
       .sort((a, b) => a.lensOrder[activeLens] - b.lensOrder[activeLens]);
   }, [categoryFiltered, activeLens]);
 
-  // GSAP Hero Parallax, Velocity-Reactive Marquee, Statement Word Lighting & Gallery Entrance
+  // Continuous GPU multi-stop perceptual oklab gradient spanning all visible chapters
+  const workGradientBg = useMemo(() => {
+    if (filteredProjects.length === 0) return "var(--neutral-bg)";
+    const total = filteredProjects.length;
+    const pad = Math.min(3.2, (100 / total) * 0.22);
+    const stops: string[] = ["var(--neutral-bg) 0%"];
+
+    filteredProjects.forEach((proj, idx) => {
+      const center = ((idx + 0.5) / total) * 100;
+      const start = Math.max(0.5, center - pad).toFixed(2);
+      const end = Math.min(99.5, center + pad).toFixed(2);
+      stops.push(`${proj.theme.pageBg} ${start}%`, `${proj.theme.pageBg} ${end}%`);
+    });
+
+    stops.push("var(--neutral-surface) 100%");
+    return `linear-gradient(180deg in oklab, ${stops.join(", ")})`;
+  }, [filteredProjects]);
+
+  const chromeSlug = useMemo(() => {
+    if (hoveredSlug && filteredProjects.some((p) => p.slug === hoveredSlug)) {
+      return hoveredSlug;
+    }
+    if (activeChapterSlug && filteredProjects.some((p) => p.slug === activeChapterSlug)) {
+      return activeChapterSlug;
+    }
+    return null;
+  }, [hoveredSlug, activeChapterSlug, filteredProjects]);
+
+  const activePillData = useMemo(() => {
+    if (!chromeSlug) return null;
+    const idx = filteredProjects.findIndex((p) => p.slug === chromeSlug);
+    if (idx === -1) return null;
+    return {
+      indexLabel: String(idx + 1).padStart(2, "0"),
+      totalLabel: String(filteredProjects.length).padStart(2, "0"),
+      project: filteredProjects[idx],
+    };
+  }, [chromeSlug, filteredProjects]);
+
+  // Sync frosted Navbar & sticky filter chrome with active/hovered project mood
+  useEffect(() => {
+    if (!chromeSlug) {
+      applyStageTheme(null);
+      return;
+    }
+    const target = ALL_PROJECTS_MAP[chromeSlug];
+    applyStageTheme(target ? target.theme : null, null);
+  }, [chromeSlug]);
+
+  useEffect(() => {
+    return () => applyStageTheme(null);
+  }, []);
+
+  // GSAP Hero Parallax, Velocity-Reactive Marquee & Statement Word Lighting
   useGSAP(
     () => {
       const mm = gsap.matchMedia();
@@ -157,26 +214,6 @@ export function PortfolioHome() {
                   start: "top 82%",
                   end: "bottom 52%",
                   scrub: 0.5,
-                },
-              }
-            );
-          }
-
-          if (gridContainerRef.current && !reduceMotion) {
-            gsap.fromTo(
-              ".project-card-item",
-              { y: 24, scale: 0.985 },
-              {
-                y: 0,
-                scale: 1,
-                duration: 0.5,
-                stagger: 0.06,
-                ease: "power3.out",
-                clearProps: "transform",
-                scrollTrigger: {
-                  trigger: gridContainerRef.current,
-                  start: "top 88%",
-                  once: true,
                 },
               }
             );
@@ -227,7 +264,125 @@ export function PortfolioHome() {
     { scope: pageRef }
   );
 
-  // GSAP Floating "View" Cursor Orb on Desktop Grid Cards
+  // GSAP Chapter Probe for Frosted Chrome + Sticky Progress + Image/Watermark Parallax
+  useGSAP(
+    () => {
+      const container = gridContainerRef.current;
+      if (!container) return;
+
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const chapters = gsap.utils.toArray<HTMLElement>("[data-project-chapter]", container);
+
+      if (chapters.length === 0) {
+        return;
+      }
+
+      const syncNearestChapter = () => {
+        const probeY = window.innerHeight * 0.52;
+        const firstRect = chapters[0].getBoundingClientRect();
+        const lastRect = chapters[chapters.length - 1].getBoundingClientRect();
+
+        if (firstRect.top >= window.innerHeight * 0.72 || lastRect.bottom <= window.innerHeight * 0.25) {
+          setActiveChapterSlug(null);
+          return;
+        }
+
+        let closestSlug: string | null = null;
+        let closestDist = Number.POSITIVE_INFINITY;
+        for (const ch of chapters) {
+          const r = ch.getBoundingClientRect();
+          const center = (r.top + r.bottom) * 0.5;
+          const dist = Math.abs(center - probeY);
+          if (dist < closestDist) {
+            closestDist = dist;
+            closestSlug = ch.dataset.slug ?? null;
+          }
+        }
+        setActiveChapterSlug(closestSlug);
+      };
+
+      ScrollTrigger.create({
+        trigger: container,
+        start: "top 72%",
+        end: "bottom 25%",
+        onEnter: syncNearestChapter,
+        onEnterBack: syncNearestChapter,
+        onUpdate: syncNearestChapter,
+        onRefresh: (self) => {
+          if (self.isActive) {
+            syncNearestChapter();
+          } else {
+            setActiveChapterSlug(null);
+          }
+        },
+        onLeaveBack: () => setActiveChapterSlug(null),
+        onLeave: () => setActiveChapterSlug(null),
+      });
+
+      if (progressBarRef.current) {
+        gsap.fromTo(
+          progressBarRef.current,
+          { scaleX: 0 },
+          {
+            scaleX: 1,
+            ease: "none",
+            scrollTrigger: {
+              trigger: container,
+              start: "top 55%",
+              end: "bottom 55%",
+              scrub: true,
+            },
+          }
+        );
+      }
+
+      if (!reduceMotion) {
+        for (const chapter of chapters) {
+          const media = chapter.querySelector<HTMLElement>(".chapter-parallax-media");
+          const watermark = chapter.querySelector<HTMLElement>(".chapter-watermark");
+
+          if (media) {
+            gsap.fromTo(
+              media,
+              { yPercent: -5 },
+              {
+                yPercent: 5,
+                ease: "none",
+                scrollTrigger: {
+                  trigger: chapter,
+                  start: "top bottom",
+                  end: "bottom top",
+                  scrub: true,
+                },
+              }
+            );
+          }
+
+          if (watermark) {
+            gsap.fromTo(
+              watermark,
+              { yPercent: 18 },
+              {
+                yPercent: -18,
+                ease: "none",
+                scrollTrigger: {
+                  trigger: chapter,
+                  start: "top bottom",
+                  end: "bottom top",
+                  scrub: true,
+                },
+              }
+            );
+          }
+        }
+      }
+
+      ScrollTrigger.refresh();
+    },
+    { scope: gridContainerRef, dependencies: [activeCategory, activeLens, filteredProjects.length] }
+  );
+
+  // GSAP Floating "View" Cursor Orb on Desktop Chapters
   useGSAP(
     () => {
       const mm = gsap.matchMedia();
@@ -310,12 +465,12 @@ export function PortfolioHome() {
       mm.add("(prefers-reduced-motion: no-preference)", () => {
         gsap.fromTo(
           ".project-card-item",
-          { y: 18, opacity: 0 },
+          { y: 20, opacity: 0 },
           {
             y: 0,
             opacity: 1,
-            duration: 0.36,
-            stagger: 0.045,
+            duration: 0.38,
+            stagger: 0.055,
             ease: "power3.out",
             clearProps: "transform",
           }
@@ -372,7 +527,7 @@ export function PortfolioHome() {
         {/* DENNIS SNELLENBERG SCULPTURAL HERO */}
         <section
           id="hero-stage"
-          className="relative flex min-h-[90svh] w-full flex-col justify-between overflow-hidden text-white"
+          className="relative z-20 flex min-h-[90svh] w-full flex-col justify-between overflow-hidden text-white"
           style={{ backgroundColor: "var(--hero-bg)" }}
         >
           <div
@@ -453,28 +608,12 @@ export function PortfolioHome() {
           </div>
         </section>
 
-        {/* WARM ARCHITECTURAL GALLERY CANVAS (no overflow-hidden so sticky header works) */}
-        <div className="gallery-dot-grid relative">
-          {/* Dynamic ambient radial wash tinted on card hover */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 overflow-hidden"
-          >
-            <div
-              className="h-full w-full transition-opacity duration-500"
-              style={{
-                opacity: hoveredSlug ? 1 : 0,
-                background:
-                  "radial-gradient(circle at 50% 35%, var(--accent-glow), transparent 68%)",
-              }}
-            />
-          </div>
-
-          {/* STATEMENT + LIQUID FILL MAGNETIC ABOUT ORB + EDITORIAL PROOF RIBBON */}
-          <section
-            ref={statementRef}
-            className="relative mx-auto max-w-6xl px-5 pt-20 pb-10 sm:px-8 sm:pt-28 sm:pb-12"
-          >
+        {/* STATEMENT + LIQUID FILL ABOUT ORB + PROOF RIBBON (anchored neutral-bg top edge) */}
+        <section
+          ref={statementRef}
+          className="neutral-stage-scope gallery-dot-grid relative z-20 w-full bg-[var(--neutral-bg)] text-ink"
+        >
+          <div className="mx-auto max-w-6xl px-5 pt-20 pb-12 sm:px-8 sm:pt-28 sm:pb-16">
             <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-start">
               <p className="font-display text-2xl font-medium leading-snug tracking-tight text-ink sm:text-4xl lg:col-span-7">
                 {headlineWords.map((word, idx) => (
@@ -516,23 +655,54 @@ export function PortfolioHome() {
                 </div>
               ))}
             </div>
-          </section>
+          </div>
+        </section>
 
-          {/* SELECTED WORK: STICKY TWO-AXIS FILTERS + 2-COLUMN STUDIO GALLERY */}
-          <section
-            id="work"
-            className="relative mx-auto max-w-6xl scroll-mt-20 px-5 pt-4 pb-20 sm:px-8 sm:pb-24"
-          >
-            <div className="sticky top-[68px] z-30 -mx-5 mb-10 border-b border-border/75 bg-bg/96 px-5 py-2.5 backdrop-blur-md sm:-mx-8 sm:px-8 sm:py-4">
+        {/* SELECTED WORK: NATIVE PERCEPTUAL OKLAB VERTICAL GRADIENT + PURE HOVER WASH */}
+        <section
+          id="work"
+          className="relative z-10 w-full scroll-mt-20"
+          style={{ backgroundImage: workGradientBg }}
+        >
+          {/* Architectural micro-dot layer spanning the continuous gradient */}
+          <div
+            aria-hidden="true"
+            className="gallery-dot-grid pointer-events-none absolute inset-0 z-0 opacity-60"
+          />
+
+          {/* Silky 500ms pure-color hover wash inside #work stacking context */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-0 transition-opacity duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+            style={{
+              backgroundColor: washColor,
+              opacity: hoveredSlug ? 1 : 0,
+            }}
+          />
+
+          <div className="relative z-10 mx-auto max-w-6xl px-5 pt-4 pb-20 sm:px-8 sm:pb-28">
+            <div className="sticky top-[68px] z-30 -mx-5 mb-4 border-b border-border/55 bg-bg/82 px-5 py-2.5 backdrop-blur-xl stage-morph sm:-mx-8 sm:px-8 sm:py-4">
               <div className="flex flex-col gap-2.5 sm:gap-3.5">
                 <div className="flex flex-col gap-2.5 md:flex-row md:items-center md:justify-between">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="font-display text-lg font-bold tracking-tight text-ink sm:text-3xl">
+                    <h2 className="font-display text-lg font-bold tracking-tight text-ink sm:text-3xl stage-morph">
                       Selected Work
                     </h2>
-                    <span className="text-xs font-medium text-ink-muted tabular-nums md:hidden">
-                      {filteredProjects.length} / {ALL_PROJECTS.length}
-                    </span>
+
+                    {activePillData ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-surface px-2.5 py-0.5 text-xs font-semibold text-ink tabular-nums md:hidden stage-morph">
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: activePillData.project.theme.pageAccent }}
+                          aria-hidden="true"
+                        />
+                        {activePillData.indexLabel} · {activePillData.project.title}
+                      </span>
+                    ) : (
+                      <span className="text-xs font-medium text-ink-muted tabular-nums md:hidden">
+                        {filteredProjects.length} / {ALL_PROJECTS.length}
+                      </span>
+                    )}
                   </div>
 
                   {/* Category Filter: All / Work / Hackathons / Projects */}
@@ -550,7 +720,7 @@ export function PortfolioHome() {
                           role="tab"
                           aria-selected={active}
                           onClick={() => handleCategoryChange(cat.id)}
-                          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-semibold stage-morph cursor-pointer ${
                             active
                               ? "bg-ink text-bg"
                               : "bg-surface text-ink-secondary hover:text-ink"
@@ -570,12 +740,12 @@ export function PortfolioHome() {
                   </div>
                 </div>
 
-                {/* Capability Focus Filter (Intersects with Selected Category) */}
+                {/* Capability Focus Filter + Live Chapter Indicator Pill */}
                 <div className="flex items-center justify-between gap-3">
                   <div
                     role="tablist"
                     aria-label="Filter by capability focus"
-                    className="no-scrollbar flex flex-nowrap items-center gap-0.5 overflow-x-auto rounded-full bg-surface p-1 sm:flex-wrap sm:gap-1 sm:p-1.5"
+                    className="no-scrollbar flex flex-nowrap items-center gap-0.5 overflow-x-auto rounded-full bg-surface p-1 stage-morph sm:flex-wrap sm:gap-1 sm:p-1.5"
                   >
                     {CAPABILITY_LENSES.map((lens) => {
                       const active = activeLens === lens.id;
@@ -590,7 +760,7 @@ export function PortfolioHome() {
                           aria-selected={active}
                           disabled={disabled}
                           onClick={() => handleLensChange(lens.id)}
-                          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] sm:gap-1.5 sm:px-3.5 sm:py-1.5 sm:text-sm font-semibold transition-colors ${
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] sm:gap-1.5 sm:px-3.5 sm:py-1.5 sm:text-sm font-semibold stage-morph ${
                             disabled
                               ? "cursor-not-allowed opacity-40 text-ink-muted"
                               : active
@@ -611,15 +781,41 @@ export function PortfolioHome() {
                     })}
                   </div>
 
-                  <p className="hidden md:block shrink-0 text-xs font-medium text-ink-muted tabular-nums">
-                    Showing {filteredProjects.length} of {ALL_PROJECTS.length}
-                  </p>
+                  {activePillData ? (
+                    <p className="hidden md:inline-flex shrink-0 items-center gap-2 rounded-full bg-surface px-3.5 py-1 text-xs font-semibold text-ink tabular-nums stage-morph">
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: activePillData.project.theme.pageAccent }}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {activePillData.indexLabel} / {activePillData.totalLabel} ·{" "}
+                        {activePillData.project.title}
+                      </span>
+                    </p>
+                  ) : (
+                    <p className="hidden md:block shrink-0 text-xs font-medium text-ink-muted tabular-nums">
+                      Showing {filteredProjects.length} of {ALL_PROJECTS.length}
+                    </p>
+                  )}
                 </div>
+              </div>
+
+              {/* Scroll-driven chapter progress bar along bottom edge of sticky bar */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden"
+              >
+                <div
+                  ref={progressBarRef}
+                  className="h-full w-full origin-left scale-x-0 bg-accent stage-morph"
+                />
               </div>
             </div>
 
-            {/* SPACIOUS 2-COLUMN EDITORIAL STUDIO GALLERY */}
+            {/* UNINTERRUPTED ZIG-ZAG CHAPTERS OVER CONTINUOUS OKLAB GRADIENT */}
             <div
+              id="work-chapters"
               ref={gridContainerRef}
               onMouseMove={handleGridMouseMove}
               onMouseLeave={() => {
@@ -642,17 +838,24 @@ export function PortfolioHome() {
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-x-9 gap-y-14 md:grid-cols-2">
+                <div className="flex flex-col">
                   {filteredProjects.map((project, idx) => (
                     <ProjectCardTile
                       key={project.slug}
                       project={project}
                       activeLens={activeLens}
-                      size="large"
+                      index={idx}
+                      isActive={activePillData?.project.slug === project.slug}
+                      dimmed={Boolean(hoveredSlug && hoveredSlug !== project.slug)}
                       priority={idx < 2}
                       className="project-card-item"
-                      onCardHoverStart={(item) => setHoveredSlug(item.slug)}
-                      onCardHoverEnd={() => setHoveredSlug(null)}
+                      onCardHoverStart={(item) => {
+                        setWashColor(item.theme.pageBg);
+                        setHoveredSlug(item.slug);
+                      }}
+                      onCardHoverEnd={() => {
+                        setHoveredSlug(null);
+                      }}
                     />
                   ))}
                 </div>
@@ -662,94 +865,94 @@ export function PortfolioHome() {
               <div
                 ref={cursorOrbRef}
                 aria-hidden="true"
-                className="pointer-events-none fixed top-0 left-0 z-50 hidden lg:flex h-20 w-20 items-center justify-center gap-1 rounded-full bg-accent text-xs font-semibold text-accent-on shadow-xl"
+                className="pointer-events-none fixed top-0 left-0 z-50 hidden lg:flex h-20 w-20 items-center justify-center gap-1 rounded-full bg-accent text-xs font-semibold text-accent-on shadow-xl stage-morph"
               >
                 <span>View</span>
                 <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
               </div>
             </div>
-          </section>
+          </div>
+        </section>
 
-          {/* WARM STONE ABOUT & COURSEWORK CHAPTER BAND */}
-          <section
-            id="about"
-            className="relative scroll-mt-20 border-t border-border/80 bg-surface py-20"
-          >
-            <div className="mx-auto max-w-6xl px-5 sm:px-8">
-              <div className="grid grid-cols-1 gap-10 md:grid-cols-3">
-                <div className="space-y-3 border-t border-border-strong pt-5">
-                  <h2 className="font-display text-lg font-bold text-ink">Experience</h2>
-                  <div className="space-y-2.5 text-sm leading-relaxed text-ink-secondary">
-                    <p>
-                      <Link
-                        href="/work/leadmanager"
-                        className="font-semibold text-ink underline decoration-border-strong underline-offset-4 hover:text-accent"
-                      >
-                        LeadManager CA
-                      </Link>{" "}
-                      (May - Aug 2026 Co-op). Built a new AI car-buying assistant from an empty repo to live cloud launch, pairing fact-checked chatbot recommendations with a hardened dealer app.
-                    </p>
-                    <p>
-                      Trillium Innotech (Nov 2025 - Feb 2026): Prototyped a hybrid image-and-data product recommendation system at proof-of-concept stage.
-                    </p>
-                    <p>
-                      Seongbo Tech Inc. (2022 - 2023): Technical Sales Assistant Manager focused on B2B operations and import GTM.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="space-y-3 border-t border-border-strong pt-5">
-                  <h2 className="font-display text-lg font-bold text-ink">
-                    Education & Key Coursework
-                  </h2>
-                  <div className="space-y-2.5 text-sm leading-relaxed text-ink-secondary">
-                    <p>
-                      <strong className="text-ink">Seneca Polytechnic</strong> · Computer Programming & Analysis (Sep 2024 - Expected Aug 2027)
-                    </p>
-                    <p>
-                      Key Courses: {PROFILE.education.coursework.join(", ")}.
-                    </p>
-                    <p>
-                      B.Eng. Biotechnology, Gachon University · 1st Place, Seneca SEC 2025 Hackathon.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="space-y-3 border-t border-border-strong pt-5">
-                  <h2 className="font-display text-lg font-bold text-ink">
-                    Leadership & Community
-                  </h2>
-                  <div className="space-y-2.5 text-sm leading-relaxed text-ink-secondary">
-                    <p>
-                      President of codeXperts (200+ members), running workshops and Seneca&apos;s coding competition.
-                    </p>
-                    <p>
-                      KCWA Digital Bridge Volunteer (helped Korean-Canadian seniors safely use banking and government portals) and HubSpot Sales Hub Certified.
-                    </p>
-                  </div>
+        {/* WARM STONE ABOUT & COURSEWORK CHAPTER BAND (anchored neutral-surface bottom edge) */}
+        <section
+          id="about"
+          className="neutral-stage-scope relative z-20 w-full scroll-mt-20 border-t border-border/80 bg-[var(--neutral-surface)] py-20 text-ink"
+        >
+          <div className="mx-auto max-w-6xl px-5 sm:px-8">
+            <div className="grid grid-cols-1 gap-10 md:grid-cols-3">
+              <div className="space-y-3 border-t border-border-strong pt-5">
+                <h2 className="font-display text-lg font-bold text-ink">Experience</h2>
+                <div className="space-y-2.5 text-sm leading-relaxed text-ink-secondary">
+                  <p>
+                    <Link
+                      href="/work/leadmanager"
+                      className="font-semibold text-ink underline decoration-border-strong underline-offset-4 hover:text-accent"
+                    >
+                      LeadManager CA
+                    </Link>{" "}
+                    (May - Aug 2026 Co-op). Built a new AI car-buying assistant from an empty repo to live cloud launch, pairing fact-checked chatbot recommendations with a hardened dealer app.
+                  </p>
+                  <p>
+                    Trillium Innotech (Nov 2025 - Feb 2026): Prototyped a hybrid image-and-data product recommendation system at proof-of-concept stage.
+                  </p>
+                  <p>
+                    Seongbo Tech Inc. (2022 - 2023): Technical Sales Assistant Manager focused on B2B operations and import GTM.
+                  </p>
                 </div>
               </div>
 
-              {/* Clean Core Stack Pill Strip */}
-              <div className="mt-12 flex flex-wrap items-center gap-2 border-t border-border pt-6">
-                <span className="mr-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
-                  Core Stack
-                </span>
-                {CORE_STACK.map((tech) => (
-                  <span
-                    key={tech}
-                    className="rounded-full border border-border bg-bg px-3 py-1 text-xs font-medium text-ink-secondary"
-                  >
-                    {tech}
-                  </span>
-                ))}
+              <div className="space-y-3 border-t border-border-strong pt-5">
+                <h2 className="font-display text-lg font-bold text-ink">
+                  Education & Key Coursework
+                </h2>
+                <div className="space-y-2.5 text-sm leading-relaxed text-ink-secondary">
+                  <p>
+                    <strong className="text-ink">Seneca Polytechnic</strong> · Computer Programming & Analysis (Sep 2024 - Expected Aug 2027)
+                  </p>
+                  <p>
+                    Key Courses: {PROFILE.education.coursework.join(", ")}.
+                  </p>
+                  <p>
+                    B.Eng. Biotechnology, Gachon University · 1st Place, Seneca SEC 2025 Hackathon.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-3 border-t border-border-strong pt-5">
+                <h2 className="font-display text-lg font-bold text-ink">
+                  Leadership & Community
+                </h2>
+                <div className="space-y-2.5 text-sm leading-relaxed text-ink-secondary">
+                  <p>
+                    President of codeXperts (200+ members), running workshops and Seneca&apos;s coding competition.
+                  </p>
+                  <p>
+                    KCWA Digital Bridge Volunteer (helped Korean-Canadian seniors safely use banking and government portals) and HubSpot Sales Hub Certified.
+                  </p>
+                </div>
               </div>
             </div>
-          </section>
-        </div>
+
+            {/* Clean Core Stack Pill Strip */}
+            <div className="mt-12 flex flex-wrap items-center gap-2 border-t border-border pt-6">
+              <span className="mr-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                Core Stack
+              </span>
+              {CORE_STACK.map((tech) => (
+                <span
+                  key={tech}
+                  className="rounded-full border border-border bg-bg px-3 py-1 text-xs font-medium text-ink-secondary"
+                >
+                  {tech}
+                </span>
+              ))}
+            </div>
+          </div>
+        </section>
       </main>
 
-      <Footer topBgClass="bg-surface" className="mt-0" />
+      <Footer topBgClass="bg-[var(--neutral-surface)]" className="relative z-20 mt-0" />
     </div>
   );
 }

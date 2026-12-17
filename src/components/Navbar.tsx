@@ -32,7 +32,7 @@ export function Navbar() {
     <header
       className={`${
         isHome ? "fixed inset-x-0 top-0" : "sticky top-0"
-      } z-40 transition-colors duration-200 no-print ${
+      } z-40 stage-morph no-print ${
         overHero
           ? "bg-transparent text-white"
           : "border-b border-border/75 bg-bg/95 text-ink backdrop-blur-md"
